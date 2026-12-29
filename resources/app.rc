@@ -1,7 +1,7 @@
 #pragma code_page(65001)
 #include <winver.h>
 
-1 ICON "circuitbench.ico"
+1 ICON "handadesk.ico"
 
 VS_VERSION_INFO VERSIONINFO
  FILEVERSION 0,1,0,0
@@ -17,12 +17,12 @@ BEGIN
         BLOCK "040904B0"
         BEGIN
             VALUE "CompanyName", "deku"
-            VALUE "FileDescription", "CircuitBench - Offline Electronics Design Companion"
+            VALUE "FileDescription", "HandaDesk - Offline Electronics Design Companion"
             VALUE "FileVersion", "0.1.0.0"
-            VALUE "InternalName", "circuitbench.exe"
+            VALUE "InternalName", "handadesk.exe"
             VALUE "LegalCopyright", "Copyright (c) 2026 deku"
-            VALUE "OriginalFilename", "circuitbench.exe"
-            VALUE "ProductName", "CircuitBench"
+            VALUE "OriginalFilename", "handadesk.exe"
+            VALUE "ProductName", "HandaDesk"
             VALUE "ProductVersion", "0.1.0.0"
         END
     END

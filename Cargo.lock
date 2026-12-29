@@ -609,20 +609,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "circuitbench"
-version = "0.1.0"
-dependencies = [
- "embed-resource",
- "gpui",
- "gpui_platform",
- "raw-window-handle",
- "rfd",
- "serde",
- "serde_json",
- "unicode-segmentation",
-]
-
-[[package]]
 name = "cmov"
 version = "0.5.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1907,6 +1893,20 @@ dependencies = [
  "crunchy",
  "num-traits",
  "zerocopy",
+]
+
+[[package]]
+name = "handadesk"
+version = "0.1.0"
+dependencies = [
+ "embed-resource",
+ "gpui",
+ "gpui_platform",
+ "raw-window-handle",
+ "rfd",
+ "serde",
+ "serde_json",
+ "unicode-segmentation",
 ]
 
 [[package]]

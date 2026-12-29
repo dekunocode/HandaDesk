@@ -19,7 +19,7 @@ pub const SAMPLE_KICAD_BOM_CSV: &str = "\
 \"SW1, SW2\",\"SW_Push_4.5x4.5\",\"Button_Switch_SMD:SW_SPST_CK_RS282G05A3\",\"2\",\"\",\"\"
 ";
 
-/// Writes `%TEMP%\CircuitBench\sample-kicad-bom.csv` and returns its path.
+/// Writes `%TEMP%\HandaDesk\sample-kicad-bom.csv` and returns its path.
 pub fn write_sample_bom_file() -> Result<PathBuf, String> {
     let dir = std::env::temp_dir().join(APP_NAME);
     fs::create_dir_all(&dir)

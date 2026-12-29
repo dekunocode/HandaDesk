@@ -1,9 +1,9 @@
-# 電子工作オフライン設計コンパニオン（仮称: CircuitBench）SPEC
+# 電子工作オフライン設計コンパニオン（HandaDesk）SPEC
 
 ## 1. 目的・対象ユーザー
 - **目的**: 電子工作・基板設計（KiCad 10 等）の現場で、オフライン環境でも即座に回路定数計算と部品発注準備（BOM 突合・変換）を完結できる Windows デスクトップアプリを提供する。
 - **対象ユーザー**: 電子工作・回路設計を行う個人開発者・ハードウェアエンジニア（公開配布前提）。
-- **位置づけ**: 既存シリーズ（`WireBench` / `KasaneDiff` / `MieruTok` 等）に連なる独立単一 exe アプリ。アプリ名・リポジトリ名は仮称 `CircuitBench` で着手し、リリース前に正式名へ容易にリネームできる構造にする。
+- **位置づけ**: 既存シリーズ（`WireBench` / `KasaneDiff` / `MieruTok` 等）に連なる独立単一 exe アプリ。正式名称は `HandaDesk`（バイナリ名 `handadesk.exe`、GitHub Releases: `dekunocode/HandaDesk`）。
 
 ## 2. MVP スコープ（v0.1 でやること）
 ### A. 回路計算 5 ツール（即時再計算・順算/逆算・共通 SI 接頭辞 `p/n/u/m/k/M/G` 対応）
@@ -41,11 +41,11 @@
 
 ## 5. 技術方針・制約
 - **スタック**: Rust + GPUI 0.3.0（単一 exe・外部ランタイム不要・完全オフライン動作）。
-- **仮配置パス**: `C:\Users\makab\OneDrive\ドキュメント\Program\CircuitBench`（正式名決定時にアプリ名・exe 名・メタデータを最小差分で変更できる構成）。
+- **配置パス**: `C:\Users\makab\OneDrive\ドキュメント\Program\HandaDesk`（`src/app_meta.rs` にアプリ名・メタデータを集約）。
 - **設計制約**:
   - `gpui-windows-dev` 規約を厳守（`rfd::AsyncFileDialog`、UTF-8 `.rc`、RefCell 再入防止、`.occlude()` モーダル保護）。
   - 回路計算エンジン・SI パーサ・E 系列探索・BOM パーサ/突合は UI 非依存の純粋 Rust モジュールに分離し、高い単体テスト網羅率を確保。
-  - ローカル設定・在庫 DB は `%APPDATA%\CircuitBench\` に UTF-8 JSON で保存（ネットワーク通信ゼロ）。
+  - ローカル設定・在庫 DB は `%APPDATA%\HandaDesk\` に UTF-8 JSON で保存（通常版のみ GitHub Releases 更新チェック対応、`--features offline` では完全オフライン・ネットワーク処理コンパイル除外）。
 
 ## 6. 完了条件（Acceptance Criteria）
 - `cargo test`：回路計算 5 種・SI パーサ・E 系列探索・BOM CSV 突合/出力のユニットテスト全通過。

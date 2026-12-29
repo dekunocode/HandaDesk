@@ -7,6 +7,8 @@ mod i18n;
 mod sendto;
 mod settings;
 mod ui;
+#[cfg(not(feature = "offline"))]
+mod updater;
 mod win32;
 
 use std::path::PathBuf;
@@ -54,6 +56,8 @@ fn collect_cli_import_paths() -> Vec<PathBuf> {
 }
 
 fn main() {
+    #[cfg(not(feature = "offline"))]
+    updater::cleanup_old_binary();
     let initial_settings = load_settings();
     let initial_import_paths = collect_cli_import_paths();
 

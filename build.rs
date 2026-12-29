@@ -1,6 +1,6 @@
 fn main() {
     println!("cargo:rerun-if-changed=resources/app.rc");
-    println!("cargo:rerun-if-changed=resources/circuitbench.ico");
+    println!("cargo:rerun-if-changed=resources/handadesk.ico");
     println!("cargo:rerun-if-env-changed=CARGO_FEATURE_OFFLINE");
 
     let rc_path = if std::env::var("CARGO_FEATURE_OFFLINE").is_ok() {
@@ -19,10 +19,10 @@ fn main() {
         let patched_rc = out_dir.join("app_offline.rc");
         std::fs::write(&patched_rc, patched).expect("failed to write patched app_offline.rc");
         std::fs::copy(
-            "resources/circuitbench.ico",
-            out_dir.join("circuitbench.ico"),
+            "resources/handadesk.ico",
+            out_dir.join("handadesk.ico"),
         )
-        .expect("failed to copy resources/circuitbench.ico to OUT_DIR");
+        .expect("failed to copy resources/handadesk.ico to OUT_DIR");
         patched_rc
     } else {
         std::path::PathBuf::from("resources/app.rc")

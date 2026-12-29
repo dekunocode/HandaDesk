@@ -1,4 +1,4 @@
-//! Persistent local application settings stored at `%APPDATA%\CircuitBench\settings.json`.
+//! Persistent local application settings stored at `%APPDATA%\HandaDesk\settings.json`.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -42,6 +42,8 @@ pub struct AppSettings {
     pub language: Language,
     pub active_tool: ActiveTool,
     pub bom_board_qty: u32,
+    pub auto_check_updates: bool,
+    pub last_update_check_epoch: u64,
     pub window_bounds: Option<StoredWindowBounds>,
 }
 
@@ -52,6 +54,8 @@ impl Default for AppSettings {
             language: Language::Ja,
             active_tool: ActiveTool::DividerLed,
             bom_board_qty: 1,
+            auto_check_updates: true,
+            last_update_check_epoch: 0,
             window_bounds: None,
         }
     }
@@ -128,7 +132,7 @@ mod tests {
 
     #[test]
     fn settings_json_accepts_bom_and_partial_fields() {
-        let dir = std::env::temp_dir().join(format!("circuitbench_cfg_{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("handadesk_cfg_{}", std::process::id()));
         let path = dir.join("settings.json");
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();

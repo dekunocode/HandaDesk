@@ -400,7 +400,7 @@ mod tests {
     #[test]
     fn register_check_and_unregister_in_temp_dir() {
         let dir = std::env::temp_dir().join(format!(
-            "circuitbench_sendto_test_{}_{}",
+            "handadesk_sendto_test_{}_{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)

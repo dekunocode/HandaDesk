@@ -39,10 +39,12 @@ use crate::ui::command_palette::{
 use crate::ui::schematic::{SchematicModel, render_schematic_canvas};
 use crate::ui::text_input::{TextInput, TextInputEvent};
 use crate::ui::theme::{Theme, ThemeMode};
+#[cfg(not(feature = "offline"))]
+use crate::updater::{self, CheckOutcome, UpdateInfo, UpdateProgress};
 use crate::win32::{HwndHandle, extract_hwnd};
 
 actions!(
-    cb_main_actions,
+    hd_main_actions,
     [
         ToggleCommandPalette,
         OpenBomFileAction,
@@ -53,10 +55,10 @@ actions!(
 
 pub fn register_key_bindings(cx: &mut App) {
     cx.bind_keys([
-        KeyBinding::new("ctrl-k", ToggleCommandPalette, Some("CircuitBenchRoot")),
-        KeyBinding::new("ctrl-o", OpenBomFileAction, Some("CircuitBenchRoot")),
-        KeyBinding::new("ctrl-shift-c", CopySummaryAction, Some("CircuitBenchRoot")),
-        KeyBinding::new("escape", CloseOverlayAction, Some("CircuitBenchRoot")),
+        KeyBinding::new("ctrl-k", ToggleCommandPalette, Some("HandaDeskRoot")),
+        KeyBinding::new("ctrl-o", OpenBomFileAction, Some("HandaDeskRoot")),
+        KeyBinding::new("ctrl-shift-c", CopySummaryAction, Some("HandaDeskRoot")),
+        KeyBinding::new("escape", CloseOverlayAction, Some("HandaDeskRoot")),
     ]);
 }
 
@@ -97,7 +99,25 @@ pub enum PaletteAction {
     ToggleTheme,
     ToggleLanguage,
     ToggleSendTo,
+    #[cfg(not(feature = "offline"))]
+    CheckUpdates,
     OpenSettings,
+}
+
+#[cfg(not(feature = "offline"))]
+#[derive(Debug, Clone)]
+pub enum UpdateUiState {
+    Idle,
+    Checking,
+    UpToDate,
+    Available(UpdateInfo),
+    Downloading {
+        info: UpdateInfo,
+        downloaded: u64,
+        total: Option<u64>,
+    },
+    Verifying(UpdateInfo),
+    Error(String),
 }
 
 pub struct MainView {
@@ -116,6 +136,10 @@ pub struct MainView {
     pub(crate) sendto_registered: bool,
     pub(crate) toast: Option<(String, ToastKind, u64)>,
     pub(crate) toast_seq: u64,
+    #[cfg(not(feature = "offline"))]
+    pub(crate) update_state: UpdateUiState,
+    #[cfg(not(feature = "offline"))]
+    pub(crate) update_banner_dismissed: bool,
 
     // Tool 1: Divider & LED
     pub(crate) div_submode: DividerSubMode,
@@ -267,6 +291,10 @@ impl MainView {
             sendto_registered: sendto::is_registered(),
             toast: None,
             toast_seq: 0,
+            #[cfg(not(feature = "offline"))]
+            update_state: UpdateUiState::Idle,
+            #[cfg(not(feature = "offline"))]
+            update_banner_dismissed: false,
 
             div_submode: DividerSubMode::Divider,
             div_solve: DividerSolveTarget::Vout,
@@ -332,6 +360,15 @@ impl MainView {
 
         if let Some(first_csv) = initial_import_paths.into_iter().next() {
             view.load_bom_from_path(first_csv, cx);
+        }
+
+        #[cfg(not(feature = "offline"))]
+        if updater::should_auto_check(
+            view.settings.auto_check_updates,
+            view.settings.last_update_check_epoch,
+            updater::current_epoch_secs(),
+        ) {
+            view.check_for_updates(false, cx);
         }
 
         window.focus(&view.focus_handle, cx);
@@ -1039,6 +1076,18 @@ impl MainView {
                 keywords: "sendto explorer shortcut 送る 登録 解除".into(),
                 enabled: true,
             },
+            #[cfg(not(feature = "offline"))]
+            PaletteItem {
+                action: PaletteAction::CheckUpdates,
+                title: l.pick("更新を確認 (GitHub Releases)", "Check for Updates (GitHub Releases)").into(),
+                subtitle: Some(l.pick("SHA-256 検証付きワンクリック更新を確認", "Check for SHA-256 verified update").into()),
+                shortcut: None,
+                keywords: "update check version release github 更新 確認".into(),
+                enabled: !matches!(
+                    self.update_state,
+                    UpdateUiState::Checking | UpdateUiState::Downloading { .. } | UpdateUiState::Verifying(_)
+                ),
+            },
             PaletteItem {
                 action: PaletteAction::OpenSettings,
                 title: l.pick("設定を開く", "Open Settings").into(),
@@ -1074,11 +1123,325 @@ impl MainView {
             PaletteAction::ToggleTheme => self.toggle_theme(cx),
             PaletteAction::ToggleLanguage => self.toggle_language(cx),
             PaletteAction::ToggleSendTo => self.toggle_sendto(cx),
+            #[cfg(not(feature = "offline"))]
+            PaletteAction::CheckUpdates => self.check_for_updates(true, cx),
             PaletteAction::OpenSettings => {
                 self.sendto_registered = sendto::is_registered();
                 self.settings_open = true;
                 cx.notify();
             }
+        }
+    }
+
+    #[cfg(not(feature = "offline"))]
+    pub(crate) fn check_for_updates(&mut self, manual: bool, cx: &mut Context<Self>) {
+        if matches!(
+            self.update_state,
+            UpdateUiState::Checking
+                | UpdateUiState::Downloading { .. }
+                | UpdateUiState::Verifying(_)
+        ) {
+            return;
+        }
+        self.update_state = UpdateUiState::Checking;
+        if manual {
+            self.update_banner_dismissed = false;
+        }
+        cx.notify();
+
+        let (tx, rx) = std::sync::mpsc::channel();
+        let _ = std::thread::Builder::new()
+            .name("handadesk-update-check".into())
+            .spawn(move || {
+                let _ = tx.send(updater::check_latest_release());
+            });
+
+        cx.spawn(async move |this, cx| {
+            let outcome = loop {
+                match rx.try_recv() {
+                    Ok(res) => break res,
+                    Err(std::sync::mpsc::TryRecvError::Empty) => {
+                        cx.background_executor()
+                            .timer(Duration::from_millis(80))
+                            .await;
+                    }
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                        break Err("Update check worker stopped unexpectedly".to_string());
+                    }
+                }
+            };
+
+            let _ = this.update(cx, |view, cx| {
+                match outcome {
+                    Ok(CheckOutcome::UpToDate) => {
+                        view.settings.last_update_check_epoch = updater::current_epoch_secs();
+                        save_settings(&view.settings);
+                        view.update_state = UpdateUiState::UpToDate;
+                        if manual {
+                            let msg = view.lang.pick(
+                                "最新バージョンです",
+                                "You are already on the latest version",
+                            );
+                            view.show_toast(msg, ToastKind::Success, cx);
+                        }
+                    }
+                    Ok(CheckOutcome::UpdateAvailable(info)) => {
+                        view.settings.last_update_check_epoch = updater::current_epoch_secs();
+                        save_settings(&view.settings);
+                        let ver = info.version.clone();
+                        view.update_state = UpdateUiState::Available(info);
+                        view.update_banner_dismissed = false;
+                        if manual {
+                            let msg = match view.lang {
+                                Language::Ja => format!("新しいバージョン v{ver} が利用可能です"),
+                                Language::En => format!("New version v{ver} is available"),
+                            };
+                            view.show_toast(msg, ToastKind::Info, cx);
+                        }
+                    }
+                    Err(err) => {
+                        if manual {
+                            view.update_state = UpdateUiState::Error(err.clone());
+                            view.show_toast(err, ToastKind::Error, cx);
+                        } else {
+                            view.update_state = UpdateUiState::Idle;
+                        }
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    #[cfg(not(feature = "offline"))]
+    pub(crate) fn start_self_update(&mut self, cx: &mut Context<Self>) {
+        let info = match &self.update_state {
+            UpdateUiState::Available(info) => info.clone(),
+            _ => return,
+        };
+        if !info.can_self_update() {
+            if let Err(e) = updater::open_fallback_url() {
+                self.show_toast(e, ToastKind::Error, cx);
+            }
+            return;
+        }
+
+        self.update_state = UpdateUiState::Downloading {
+            info: info.clone(),
+            downloaded: 0,
+            total: info.asset_size,
+        };
+        cx.notify();
+
+        let (tx, rx) = std::sync::mpsc::channel::<UpdateProgress>();
+        let info_bg = info.clone();
+        let _ = std::thread::Builder::new()
+            .name("handadesk-self-update".into())
+            .spawn(move || {
+                let tx_prog = tx.clone();
+                match updater::download_and_verify_update(&info_bg, |p| {
+                    let _ = tx_prog.send(p);
+                }) {
+                    Ok(verified) => {
+                        let _ = tx.send(UpdateProgress::Ready(verified));
+                    }
+                    Err(err) => {
+                        let _ = tx.send(UpdateProgress::Failed(err));
+                    }
+                }
+            });
+
+        cx.spawn(async move |this, cx| {
+            loop {
+                let mut terminal = false;
+                let mut latest: Option<UpdateProgress> = None;
+                loop {
+                    match rx.try_recv() {
+                        Ok(msg) => {
+                            let is_end = matches!(
+                                msg,
+                                UpdateProgress::Ready(_) | UpdateProgress::Failed(_)
+                            );
+                            latest = Some(msg);
+                            if is_end {
+                                terminal = true;
+                                break;
+                            }
+                        }
+                        Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                        Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                            if latest.is_none() {
+                                latest = Some(UpdateProgress::Failed(
+                                    "Update worker exited unexpectedly".into(),
+                                ));
+                            }
+                            terminal = true;
+                            break;
+                        }
+                    }
+                }
+
+                if let Some(progress) = latest {
+                    let info_clone = info.clone();
+                    let _ = this.update(cx, |view, cx| match progress {
+                        UpdateProgress::Downloading { downloaded, total } => {
+                            view.update_state = UpdateUiState::Downloading {
+                                info: info_clone,
+                                downloaded,
+                                total,
+                            };
+                            cx.notify();
+                        }
+                        UpdateProgress::Verifying => {
+                            view.update_state = UpdateUiState::Verifying(info_clone);
+                            cx.notify();
+                        }
+                        UpdateProgress::Ready(verified) => {
+                            match updater::swap_executable(
+                                &verified.exe_path,
+                                &verified.part_path,
+                                &verified.old_path,
+                            ) {
+                                Ok(()) => {
+                                    save_settings(&view.settings);
+                                    match updater::launch_updated_executable(&verified.exe_path) {
+                                        Ok(()) => cx.quit(),
+                                        Err(e) => {
+                                            view.update_state = UpdateUiState::Error(e.clone());
+                                            view.show_toast(e, ToastKind::Error, cx);
+                                        }
+                                    }
+                                }
+                                Err(e) => {
+                                    view.update_state = UpdateUiState::Error(e.clone());
+                                    view.show_toast(e, ToastKind::Error, cx);
+                                }
+                            }
+                            cx.notify();
+                        }
+                        UpdateProgress::Failed(err) => {
+                            view.update_state = UpdateUiState::Error(err.clone());
+                            view.show_toast(err, ToastKind::Error, cx);
+                            cx.notify();
+                        }
+                    });
+                }
+
+                if terminal {
+                    break;
+                }
+                cx.background_executor()
+                    .timer(Duration::from_millis(80))
+                    .await;
+            }
+        })
+        .detach();
+    }
+
+    #[cfg(not(feature = "offline"))]
+    fn render_update_banner(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        if self.update_banner_dismissed {
+            return None;
+        }
+        let t = self.theme;
+        let l = self.lang;
+        match &self.update_state {
+            UpdateUiState::Available(info) => {
+                let ver = info.version.clone();
+                let can_self = info.can_self_update();
+                Some(
+                    div()
+                        .w_full()
+                        .px(px(14.0))
+                        .py(px(6.0))
+                        .bg(t.accent_soft)
+                        .border_b_1()
+                        .border_color(t.accent_border)
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(10.0))
+                        .child(
+                            div()
+                                .text_size(px(12.0))
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_color(t.accent)
+                                .child(match l {
+                                    Language::Ja => format!("新バージョン v{ver} が公開されています（SHA-256 検証付き更新）"),
+                                    Language::En => format!("New version v{ver} available (SHA-256 verified update)"),
+                                }),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(6.0))
+                                .child(self.action_btn(
+                                    "banner-upd-now",
+                                    if can_self {
+                                        l.pick("今すぐ更新", "Update Now")
+                                    } else {
+                                        l.pick("リリースページを開く", "Open Releases")
+                                    },
+                                    true,
+                                    |this, _, cx| this.start_self_update(cx),
+                                    cx,
+                                ))
+                                .child(self.action_btn(
+                                    "banner-upd-dismiss",
+                                    "×",
+                                    false,
+                                    |this, _, cx| {
+                                        this.update_banner_dismissed = true;
+                                        cx.notify();
+                                    },
+                                    cx,
+                                )),
+                        ),
+                )
+            }
+            UpdateUiState::Downloading {
+                info,
+                downloaded,
+                total,
+            } => {
+                let pct = total
+                    .filter(|&tot| tot > 0)
+                    .map(|tot| format!(" ({:.0}%)", (*downloaded as f64 / tot as f64 * 100.0).min(100.0)))
+                    .unwrap_or_default();
+                Some(
+                    div()
+                        .w_full()
+                        .px(px(14.0))
+                        .py(px(6.0))
+                        .bg(t.accent_soft)
+                        .border_b_1()
+                        .border_color(t.accent_border)
+                        .text_size(px(12.0))
+                        .text_color(t.accent)
+                        .child(match l {
+                            Language::Ja => format!("v{} をダウンロード中...{pct}", info.version),
+                            Language::En => format!("Downloading v{}...{pct}", info.version),
+                        }),
+                )
+            }
+            UpdateUiState::Verifying(info) => Some(
+                div()
+                    .w_full()
+                    .px(px(14.0))
+                    .py(px(6.0))
+                    .bg(t.accent_soft)
+                    .border_b_1()
+                    .border_color(t.accent_border)
+                    .text_size(px(12.0))
+                    .text_color(t.accent)
+                    .child(match l {
+                        Language::Ja => format!("v{} の SHA-256 チェックサムを検証中...", info.version),
+                        Language::En => format!("Verifying SHA-256 checksum for v{}...", info.version),
+                    }),
+            ),
+            _ => None,
         }
     }
 
@@ -3089,7 +3452,7 @@ impl MainView {
         let l = self.lang;
         let data_dir = settings_dir()
             .map(|p| p.display().to_string())
-            .unwrap_or_else(|| "%APPDATA%\\CircuitBench".into());
+            .unwrap_or_else(|| "%APPDATA%\\HandaDesk".into());
 
         Some(
             div()
@@ -3138,7 +3501,7 @@ impl MainView {
                                         .text_size(px(14.0))
                                         .font_weight(gpui::FontWeight::BOLD)
                                         .text_color(t.text_primary)
-                                        .child(l.pick("設定 — CircuitBench", "Settings — CircuitBench")),
+                                        .child(l.pick("設定 — HandaDesk", "Settings — HandaDesk")),
                                 )
                                 .child(self.action_btn(
                                     "btn-close-settings",
@@ -3238,8 +3601,8 @@ impl MainView {
                                                 .text_size(px(11.0))
                                                 .text_color(t.text_muted)
                                                 .child(l.pick(
-                                                    "KiCad BOM CSV を右クリック → 送る → CircuitBench で即座に突合できます。",
-                                                    "Right-click any KiCad BOM CSV → Send to → CircuitBench.",
+                                                    "KiCad BOM CSV を右クリック → 送る → HandaDesk で即座に突合できます。",
+                                                    "Right-click any KiCad BOM CSV → Send to → HandaDesk.",
                                                 )),
                                         )
                                         .child(
@@ -3258,6 +3621,113 @@ impl MainView {
                                                 )),
                                         ),
                                 )
+                                // Update check & SHA-256 self-update (standard build only)
+                                .when(cfg!(not(feature = "offline")), |el| {
+                                    #[cfg(not(feature = "offline"))]
+                                    {
+                                        let status_text = match &self.update_state {
+                                            UpdateUiState::Idle => format!(
+                                                "{}: v{APP_VERSION}",
+                                                l.pick("現在バージョン", "Current Version")
+                                            ),
+                                            UpdateUiState::Checking => l.pick("更新を確認中...", "Checking for updates...").into(),
+                                            UpdateUiState::UpToDate => format!(
+                                                "v{APP_VERSION} ({})",
+                                                l.pick("最新です", "Up to date")
+                                            ),
+                                            UpdateUiState::Available(info) => match l {
+                                                Language::Ja => format!("新バージョン v{} が利用可能です", info.version),
+                                                Language::En => format!("New version v{} available", info.version),
+                                            },
+                                            UpdateUiState::Downloading { info, downloaded, total } => {
+                                                let pct = total
+                                                    .filter(|&tot| tot > 0)
+                                                    .map(|tot| format!(" {:.0}%", (*downloaded as f64 / tot as f64 * 100.0).min(100.0)))
+                                                    .unwrap_or_default();
+                                                format!("v{} downloading...{pct}", info.version)
+                                            }
+                                            UpdateUiState::Verifying(info) => format!(
+                                                "v{} SHA-256 verifying...",
+                                                info.version
+                                            ),
+                                            UpdateUiState::Error(err) => err.clone(),
+                                        };
+                                        let has_available = matches!(self.update_state, UpdateUiState::Available(_));
+                                        let auto_on = self.settings.auto_check_updates;
+
+                                        el.child(
+                                            div()
+                                                .p(px(10.0))
+                                                .rounded(px(8.0))
+                                                .bg(t.panel_bg)
+                                                .border_1()
+                                                .border_color(t.border)
+                                                .flex()
+                                                .flex_col()
+                                                .gap(px(6.0))
+                                                .child(
+                                                    div()
+                                                        .flex()
+                                                        .items_center()
+                                                        .justify_between()
+                                                        .child(
+                                                            div()
+                                                                .text_size(px(12.5))
+                                                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                                .text_color(t.text_primary)
+                                                                .child(l.pick("ソフトウェア更新 (GitHub Releases)", "Software Updates (GitHub Releases)")),
+                                                        )
+                                                        .child(self.pill_btn(
+                                                            "set-auto-upd",
+                                                            if auto_on {
+                                                                l.pick("起動時自動確認: ON", "Auto-Check: ON")
+                                                            } else {
+                                                                l.pick("起動時自動確認: OFF", "Auto-Check: OFF")
+                                                            },
+                                                            auto_on,
+                                                            |this, _, cx| {
+                                                                this.settings.auto_check_updates = !this.settings.auto_check_updates;
+                                                                save_settings(&this.settings);
+                                                                cx.notify();
+                                                            },
+                                                            cx,
+                                                        )),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .text_size(px(11.0))
+                                                        .text_color(t.text_muted)
+                                                        .child(status_text),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .flex()
+                                                        .flex_wrap()
+                                                        .gap(px(6.0))
+                                                        .child(self.action_btn(
+                                                            "btn-check-updates",
+                                                            l.pick("更新を確認", "Check for Updates"),
+                                                            !has_available,
+                                                            |this, _, cx| this.check_for_updates(true, cx),
+                                                            cx,
+                                                        ))
+                                                        .when(has_available, |b| {
+                                                            b.child(self.action_btn(
+                                                                "btn-apply-update",
+                                                                l.pick("今すぐ更新 (SHA-256検証)", "Update Now (SHA-256)"),
+                                                                true,
+                                                                |this, _, cx| this.start_self_update(cx),
+                                                                cx,
+                                                            ))
+                                                        }),
+                                                ),
+                                        )
+                                    }
+                                    #[cfg(feature = "offline")]
+                                    {
+                                        el
+                                    }
+                                })
                                 // Local Storage & Build Info
                                 .child(
                                     div()
@@ -3339,8 +3809,8 @@ impl Render for MainView {
         };
 
         div()
-            .id("circuitbench-root")
-            .key_context("CircuitBenchRoot")
+            .id("handadesk-root")
+            .key_context("HandaDeskRoot")
             .track_focus(&self.focus_handle)
             .font_family("Segoe UI")
             .size_full()
@@ -3367,6 +3837,16 @@ impl Render for MainView {
                 cx.notify();
             }))
             .child(self.render_toolbar(cx))
+            .when(cfg!(not(feature = "offline")), |el| {
+                #[cfg(not(feature = "offline"))]
+                {
+                    el.children(self.render_update_banner(cx))
+                }
+                #[cfg(feature = "offline")]
+                {
+                    el
+                }
+            })
             .children(self.render_toast())
             .child(
                 div()

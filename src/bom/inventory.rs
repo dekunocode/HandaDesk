@@ -1,4 +1,4 @@
-//! Local parts inventory & unit price database persisted as UTF-8 JSON under `%APPDATA%\CircuitBench\`.
+//! Local parts inventory & unit price database persisted as UTF-8 JSON under `%APPDATA%\HandaDesk\`.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -92,7 +92,7 @@ impl InventoryDb {
     }
 }
 
-/// Returns `%APPDATA%\CircuitBench\inventory.json` (honors `APPDATA` override for isolated QA).
+/// Returns `%APPDATA%\HandaDesk\inventory.json` (honors `APPDATA` override for isolated QA).
 pub fn inventory_file_path() -> Option<PathBuf> {
     let base = std::env::var_os("APPDATA")
         .filter(|v| !v.is_empty())
@@ -273,7 +273,7 @@ mod tests {
     #[test]
     fn roundtrips_inventory_json_with_bom() {
         let dir = std::env::temp_dir().join(format!(
-            "circuitbench_inv_test_{}",
+            "handadesk_inv_test_{}",
             std::process::id()
         ));
         let path = dir.join("inventory.json");
